@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Extension Bridge Interface</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #f5f7fb;
+            color: #333;
+            padding: 40px;
+            margin: 0;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+        }
+        h1 { margin-top: 0; color: #1e293b; font-size: 24px; }
+        p { color: #64748b; font-size: 14px; }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin: 24px 0;
+        }
+        button {
+            background-color: #2563eb;
+            color: white;
+            border: none;
+            padding: 12px;
+            border-radius: 6px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #1d4ed8; }
+        button.danger { background-color: #dc2626; }
+        button.danger:hover { background-color: #b91c1c; }
+        .output-box {
+            background-color: #0f172a;
+            color: #38bdf8;
+            padding: 18px;
+            border-radius: 8px;
+            font-family: "Courier New", Courier, monospace;
+            white-space: pre-wrap;
+            max-height: 400px;
+            overflow-y: auto;
+            box-shadow: inset 0 2px 8px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Extension Communication Hub</h1>
+    <p>Interact with the host browser extension by running background API tasks below:</p>
+    
+    <div class="grid">
+        <button onclick="sendAction('ping')">Ping Extension</button>
+        <button onclick="sendAction('getBookmarks')">Get Bookmarks Tree</button>
+        <button onclick="sendAction('getAllTabs')">Get Active Tabs</button>
+        <button onclick="sendAction('sys')">Get System Info</button>
+        <button onclick="sendAction('openLinkTraceless', { url: 'https://example.com' })" class="danger">Open Incognito Link</button>
+    </div>
+
+    <h3>Response Terminal</h3>
+    <div id="terminal" class="output-box">Waiting for system call...</div>
+</div>
+
+<script>
+    // Console logger helper
+    const logOutput = (data) => {
+        document.getElementById('terminal').textContent = JSON.stringify(data, null, 2);
+    };
+
+    /**
+     * Core Communication Core
+     * Matches the Promise architecture used by the application framework
+     */
+    function sendToExtension(actionType, payloadData = {}) {
+        return new Promise((resolve) => {
+            // 1. Generate unique tracking verification ID
+            const trackingId = Math.random().toString(16).slice(2) + Date.now();
+            
+            // 2. Setup standard listener to catch returned packet from parent
+            const messageListener = (event) => {
+                const message = event.data;
+                
+                if (
+                    message?.type === "from-bg-response" && 
+                    message?.id === trackingId
+                ) {
+                    resolve(message.data);
+                    window.removeEventListener("message", messageListener);
+                }
+            };
+            
+            // Apply 5-second automatic timeout killswitch
+            setTimeout(() => {
+                resolve({ error: "Timeout: No response from extension structure." });
+                window.removeEventListener("message", messageListener);
+            }, 5000);
+
+            window.addEventListener("message", messageListener);
+            
+            // 3. Dispatch structured frame payload to window parent scope
+            window.parent.postMessage({
+                type: "to-bg",
+                id: trackingId,
+                data: {
+                    type: actionType,
+                    data: payloadData
+                }
+            }, "*");
+        });
+    }
+
+    // Interactive button binding function
+    async function sendAction(action, extraPayload = {}) {
+        logOutput(`Sending action: [${action}] to extension backend...`);
+        const result = await sendToExtension(action, extraPayload);
+        logOutput(result);
+    }
+
+    /**
+     * Secondary Push Listener
+     * Listens for spontaneous signals pushed down from the browser background runtime
+     */
+    window.addEventListener("message", (event) => {
+        if (event.data?.type === "from-bg") {
+            logOutput({
+                source: "ASYNC_BACKGROUND_PUSH_EVENT",
+                payload: event.data.data
+            });
+            
+            // Instantly resolve tracking confirmation back to the pipeline controller
+            if(event.data.id) {
+                window.parent.postMessage({
+                    type: "from-bg-response",
+                    id: event.data.id,
+                    data: { acknowledged: true }
+                }, "*");
+            }
+        }
+    });
+</script>
+
+</body>
+</html>
